@@ -36,11 +36,13 @@
   @media (max-width: 560px) { #said { left: 16px; right: 16px; bottom: 190px; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   #panel { position: fixed; left: 200px; right: 200px; bottom: 16px; background: var(--panel); border-radius: 18px; padding: 10px; display: grid; gap: 8px; }
-  #modes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-  #modes button { padding: 4px 2px; min-height: 40px; font-size: 13px; border-radius: 10px; }
+  #modes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  #modes button { padding: 4px 0; min-height: 40px; font-size: 12px; border-radius: 10px; }
   #modes button[aria-pressed="true"] { background: var(--glow); color: #04222a; font-weight: 700; }
   #angles { display: grid; grid-template-columns: auto 1fr 1fr; gap: 2px 12px; font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
-  #angles b { color: var(--text); }
+  #angles b, #feeling b { color: var(--text); }
+  #feeling { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--dim); }
+  #feeling button { min-height: 40px; padding: 4px 12px; font-size: 13px; }
   .panel-open #said { display: none; }
   #bar { flex-wrap: wrap; }
   @media (max-width: 700px) { #panel { left: 12px; right: 12px; bottom: 190px; } }
@@ -60,6 +62,7 @@
 <div id="said" aria-live="polite"></div>
 <div id="panel" hidden>
   <div id="modes" role="group" aria-label="Eye mode"></div>
+  <div id="feeling"><span id="pet-text">–</span><button type="button" id="sound" aria-pressed="true">Sound on</button></div>
   <div id="angles"><span>Phone</span><span>Lean <b id="phone-lean">–</b></span><span>Side <b id="phone-side">–</b></span>
     <span>MPU6050</span><span>Lean <b id="robot-lean">–</b></span><span>Side <b id="robot-side">–</b></span></div>
 </div>
@@ -100,10 +103,10 @@ function readReport(text) {
 }
 
 const WORDS = {
-  en: { stop: /\b(stop|halt|freeze|wait)\b/, follow: /\bfollow me\b/, see: /\bwhat (do|can) you see\b/, back: /\b(go back|back ?up|backwards?|reverse|move back)\b/, left: /\bleft\b/, right: /\bright\b/,
+  en: { stop: /\b(stop|halt|freeze|wait)\b/, praise: /\b(good (boy|girl|robot|pet)|i love you|so cute|well done)\b/, scold: /\b(bad|naughty) (boy|girl|robot|pet)\b/, follow: /\bfollow me\b/, see: /\bwhat (do|can) you see\b/, back: /\b(go back|back ?up|backwards?|reverse|move back)\b/, left: /\bleft\b/, right: /\bright\b/,
     spin: /\b(spin|turn around)\b/, dance: /\bdance\b/, forward: /\b(forwards?|go ahead|go straight|move on|come here)\b/,
     far: /\bhow far\b/, name: /\b(your name|who are you)\b/, hello: /\b(hello|hi|hey|good (morning|afternoon|evening))\b/ },
-  ta: { stop: /(நில்|நிறுத்து|வேண்டாம்)/, follow: /(பின்தொடர்|கூட வா|கூடவே வா|ஃபாலோ|பாலோ)/, see: /(என்ன தெரியுது|என்ன பாக்குற|என்ன பார்க்கிற)/, back: /(பின்னாடி|பின்னால்|பின்னே|பின்)/, left: /இடது/, right: /வலது/,
+  ta: { stop: /(நில்|நிறுத்து|வேண்டாம்)/, praise: /(செல்லம்|செல்லக்குட்டி|சூப்பர்|அழகா இருக்க|லவ் யூ)/, scold: /(மோசம்|கெட்ட)/, follow: /(பின்தொடர்|கூட வா|கூடவே வா|ஃபாலோ|பாலோ)/, see: /(என்ன தெரியுது|என்ன பாக்குற|என்ன பார்க்கிற)/, back: /(பின்னாடி|பின்னால்|பின்னே|பின்)/, left: /இடது/, right: /வலது/,
     spin: /(சுத்து|சுற்று|சுழல்)/, dance: /(ஆடு|டான்ஸ்|நடனம்)/, forward: /(முன்னாடி|முன்னால்|முன்னே|முன்|வா|நேரா)/,
     far: /(எவ்வளவு தூரம்|எவ்ளோ தூரம்)/, name: /(உன் பேர்|உன் பெயர்|யார் நீ|நீ யார்)/, hello: /(வணக்கம்|ஹலோ|ஹாய்)/ },
 };
@@ -122,12 +125,12 @@ const MOVES = {
   dance: [[45, -45, 350], [-45, 45, 350], [45, -45, 350], [-45, 45, 350], [45, -45, 1900]],
 };
 const REPLIES = {
-  en: { stop: "Stopping.", follow: "I will follow you.", lost: "I cannot see you any more.", blind: "My eyes stopped working.", tipped: "Whoa! Please stand me up.", level: "Thank you.", weak: "My phone battery is low.",
+  en: { praise: "I love you too!", scold: "Sorry. I will be good.", missed: "You came back! I missed you.", lonely: "Is anybody there? I am lonely.", tickle: "Hee hee, that tickles!", enough: "Hey! Stop poking me.", dizzy: "Whoa, I am dizzy.", tired: "I am sleepy.", person: "Oh, hello you!", stop: "Stopping.", follow: "I will follow you.", lost: "I cannot see you any more.", blind: "My eyes stopped working.", tipped: "Whoa! Please stand me up.", level: "Thank you.", weak: "My phone battery is low.",
     see: names => names.length ? `I can see ${names.join(", ")}.` : "I do not recognise anything yet.", forward: "Going forward.", back: "Going back.", left: "Turning left.", right: "Turning right.", spin: "Wheee!",
     dance: "Watch me dance!", hello: "Hello! Nice to see you.", name: "I am your phone robot.", none: "Sorry, I only know simple orders so far.",
     far: mm => mm === null ? "My distance sensor is not answering." : mm >= 4000 ? "There is nothing in front of me." : `About ${Math.round(mm / 10)} centimetres.`,
     blocked: "Something is in my way.", stuck: "I think I am stuck.", nosensor: "One of my sensors is not answering.", fallen: "I am down. Please hold me upright and still." },
-  ta: { stop: "நிறுத்திட்டேன்.", follow: "உங்க பின்னாடி வரேன்.", lost: "உங்களை காணோம்.", blind: "என் கண் வேலை செய்யல.", tipped: "ஐயோ! என்னை நேரா நிறுத்துங்க.", level: "நன்றி.", weak: "போன் சார்ஜ் கம்மியா இருக்கு.",
+  ta: { praise: "எனக்கும் உங்களை ரொம்ப பிடிக்கும்!", scold: "மன்னிச்சிடுங்க.", missed: "வந்துட்டீங்களா! உங்களை மிஸ் பண்ணேன்.", lonely: "யாராவது இருக்கீங்களா? தனியா இருக்கேன்.", tickle: "ஹிஹி, கூசுது!", enough: "ஏய்! குத்தாதீங்க.", dizzy: "ஐயோ, தலை சுத்துது.", tired: "தூக்கம் வருது.", person: "ஹாய், நீங்களா!", stop: "நிறுத்திட்டேன்.", follow: "உங்க பின்னாடி வரேன்.", lost: "உங்களை காணோம்.", blind: "என் கண் வேலை செய்யல.", tipped: "ஐயோ! என்னை நேரா நிறுத்துங்க.", level: "நன்றி.", weak: "போன் சார்ஜ் கம்மியா இருக்கு.",
     see: names => names.length ? `எனக்கு தெரியுறது: ${names.join(", ")}.` : "இன்னும் எதுவும் தெரியல.", forward: "முன்னாடி போறேன்.", back: "பின்னாடி போறேன்.", left: "இடது பக்கம் திரும்புறேன்.", right: "வலது பக்கம் திரும்புறேன்.", spin: "சுத்துறேன்!",
     dance: "என் ஆட்டத்தை பாருங்க!", hello: "வணக்கம்!", name: "நான் உங்க போன் ரோபோ.", none: "மன்னிக்கவும், எனக்கு புரியல.",
     far: mm => mm === null ? "தூரம் தெரியல." : mm >= 4000 ? "முன்னாடி எதுவும் இல்ல." : `சுமார் ${Math.round(mm / 10)} சென்டிமீட்டர்.`,
@@ -166,7 +169,63 @@ function phoneAngles(v, turned) {
 }
 
 /** The eye modes. "auto" lets the robot choose from what is happening. */
-const MODES = ["auto", "calm", "happy", "sad", "surprised", "sleepy", "angry", "love", "wink", "listening"];
+const MODES = ["auto", "calm", "happy", "sad", "surprised", "sleepy", "angry", "love", "wink", "listening", "curious", "dizzy"];
+
+// ---------- The pet's mind. Every feeling goes from 0 to 1 ----------
+const keep01 = v => Math.max(0, Math.min(1, v));
+function newPet(old, now) {
+  const p = { energy: 0.8, joy: 0.6, love: 0.3, bored: 0.2, ...old };
+  return { ...p, asleep: false, mood: "calm", swing: 0, swingAt: now, actAt: now + 8000, gazeAt: now, gaze: [0, 0], pokes: [], alone: now, seen: -1e9, spoke: -1e9 };
+}
+
+/** Lives for dt seconds. Returns what it does by itself: { mood, ms, sound, say } or null. */
+function petLive(p, dt, now, person, chance = Math.random) {
+  if (now >= p.swingAt) { p.swing = (chance() - 0.5) * 1.1; p.swingAt = now + 15000 + chance() * 30000; }   // its mood swings
+  p.joy = keep01(p.joy + (keep01(0.55 + p.swing + p.love * 0.15 - (p.bored > 0.8 ? 0.25 : 0)) - p.joy) * dt / 12);
+  p.love = keep01(p.love - dt / 7200);
+  p.bored = keep01(p.bored + (person ? -dt / 20 : dt / 100));
+  p.energy = keep01(p.energy + (p.asleep ? dt / 300 : -dt / 1200));
+  if (now >= p.gazeAt) { p.gaze = chance() < 0.4 ? [0, 0] : [chance() * 2 - 1, chance() * 1.4 - 0.7]; p.gazeAt = now + 700 + chance() * 3000; }
+
+  if (p.asleep) {
+    p.mood = "sleepy"; p.gaze = [0, 0];
+    if (p.energy < 0.95 && !person) return null;
+    if (p.energy < 0.4) return null;                       // too tired, even for company
+    p.asleep = false; p.bored = 0.3; p.alone = now;
+    return { mood: "happy", ms: 2500, sound: "hello" };
+  }
+  if (person) {
+    const away = now - p.seen; p.seen = p.alone = now;
+    if (away > 30000) { p.joy = keep01(p.joy + 0.3); return { mood: "happy", ms: 3500, sound: "hello", say: "person" }; }
+  }
+  if (p.energy < 0.12 || (p.bored > 0.97 && now - p.alone > 150000)) { p.asleep = true; return { mood: "sleepy", ms: 1500, sound: "yawn", say: p.energy < 0.12 ? "tired" : null }; }
+  p.mood = p.energy < 0.25 ? "sleepy" : p.joy < 0.25 ? "angry" : p.bored > 0.8 ? "sad" : p.joy > 0.7 ? "happy" : p.bored > 0.4 ? "curious" : "calm";
+  if (now < p.actAt) return null;
+  p.actAt = now + 10000 + chance() * 20000;
+  const pick = chance();
+  if (p.mood === "sad") return { mood: "sad", ms: 3000, sound: "whine", say: pick < 0.5 ? "lonely" : null };
+  if (p.mood === "sleepy") return { mood: "sleepy", ms: 2500, sound: "yawn" };
+  if (p.mood === "angry") return { mood: "angry", ms: 2000, sound: "grumble" };
+  if (p.love > 0.6 && pick < 0.4) return { mood: "love", ms: 3000, sound: "purr" };
+  return pick < 0.35 ? { mood: "wink", ms: 900, sound: "chirp" } : pick < 0.7 ? { mood: "curious", ms: 3000, sound: "chirp" } : { mood: "happy", ms: 2000, sound: "hum" };
+}
+
+/** Something happens to it: "stroke", "poke", "shake", "praise", "scold" or "back". */
+function petFeels(p, what, now) {
+  const wasAsleep = p.asleep; p.asleep = false; p.bored = 0; p.alone = now; p.actAt = Math.max(p.actAt, now + 6000);
+  const better = (joy, love) => { p.joy = keep01(p.joy + joy); p.love = keep01(p.love + love); };
+  if (what === "stroke") { better(0.12, 0.05); return p.joy < 0.35 ? { mood: "calm", ms: 1500, sound: "purr" } : { mood: p.love > 0.45 ? "love" : "happy", ms: 2500, sound: "purr" }; }
+  if (what === "poke") {
+    p.pokes = [...p.pokes.filter(at => now - at < 4000), now];
+    if (wasAsleep) { better(-0.15, 0); return { mood: "surprised", ms: 1500, sound: "yelp" }; }
+    if (p.pokes.length > 5) { better(-0.3, -0.03); p.swing = -0.4; return { mood: "angry", ms: 3500, sound: "grumble", say: "enough" }; }
+    better(0.03, 0.01); return p.pokes.length === 3 ? { mood: "happy", ms: 2000, sound: "giggle", say: "tickle" } : { mood: "surprised", ms: 500, sound: "chirp" };
+  }
+  if (what === "shake") { better(-0.2, -0.02); return { mood: "dizzy", ms: 3500, sound: "yelp", say: "dizzy" }; }
+  if (what === "praise") { better(0.4, 0.12); return { mood: "love", ms: 4000, sound: "giggle" }; }
+  if (what === "scold") { better(-0.35, -0.05); return { mood: "sad", ms: 4000, sound: "whine" }; }
+  better(0.3, 0.05); return { mood: "happy", ms: 4000, sound: "hello", say: "missed" };
+}
 
 /** Control messages that open the USB chip on ESP32 boards at 115200 baud, with its reset lines let go. */
 function usbSetup(kind, port) {
@@ -276,7 +335,7 @@ function begin() {
   for (const id of ["bar", "stop", "pad"]) $(id).hidden = false;
   $("eyes").hidden = !navigator.mediaDevices?.getUserMedia;
   $("mic").hidden = !(window.SpeechRecognition || window.webkitSpeechRecognition);
-  showControls(); feel("happy"); say(replies().hello); feelTilt();
+  showControls(); feel("happy"); if (!wakePet()) say(replies().hello); feelTilt();
   document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
   keepAwake();
 }
@@ -284,7 +343,7 @@ function begin() {
 function finish(message) {
   if (!app.live) return;
   halt(); listen(false); closeEyes(); tilt.rest = null; tilt.tipped = false;
-  openPanel(false); app.robot = null;
+  openPanel(false); app.robot = null; savePet(); pet = null;
   app.live = app.demo = false; app.link = null;
   for (const id of ["bar", "stop", "pad"]) $(id).hidden = true;
   $("start").hidden = false; $("message").textContent = message; $("said").textContent = "";
@@ -301,6 +360,7 @@ function order(name) {
   else if (name === "see") return say(replies().see([...new Set(eyes.things.map(t => t.name))]));
   else if (MOVES[name]) { app.follow = null; app.plan = MOVES[name].map(m => [...m]); app.planEnds = 0; }
   if (name === "dance" || name === "spin" || name === "hello") feel("happy", 4000);
+  if (pet && (name === "praise" || name === "scold")) react(petFeels(pet, name, performance.now()), true);
   const reply = replies()[name || "none"];
   say(typeof reply === "function" ? reply(app.mm) : reply);
 }
@@ -321,6 +381,7 @@ setInterval(() => {
   }
   if (app.link?.hello && (app.state === "locked" || now - app.heard > 1000) && now - (app.helloAt || 0) > 1000) { app.helloAt = now; app.link.hello().catch(() => {}); return; }
   if (tilt.tipped) app.left = app.right = 0;
+  petTick(now);
   if (app.panel) showAngles(now);
   if (app.tellMode && !app.busy && !app.left && !app.right) { app.tellMode = false; write("E " + MODES.indexOf(app.mode)); }
   else write(app.left || app.right ? `D ${app.left} ${app.right}` : "S");
@@ -405,6 +466,7 @@ const tilt = { rest: null, now: null, tipped: false, since: 0, started: 0 };
 function feelTilt() { Object.assign(tilt, { rest: null, tipped: false, since: 0, started: performance.now() }); }
 window.addEventListener?.("devicemotion", e => {
   const a = e.accelerationIncludingGravity; if (a?.x == null) return;
+  if (app.live && tilt.now) feelShake(a, tilt.now);
   const mix = 0.2, old = tilt.now || a;                     // smooth out bumps
   tilt.now = { x: old.x + (a.x - old.x) * mix, y: old.y + (a.y - old.y) * mix, z: old.z + (a.z - old.z) * mix };
   if (!app.live) return;
@@ -419,6 +481,69 @@ window.addEventListener?.("devicemotion", e => {
   if (app.panel) { if (tilt.tipped) halt(); return; }        // tilting on purpose, to see the angles
   if (tilt.tipped) { halt(); feel("surprised", 6e5); say(replies().tipped); } else { feel("happy"); say(replies().level); }
 });
+
+// ---------- The pet, in the app ----------
+const SOUNDS = {                                   // [start Hz, end Hz, seconds] one after another
+  hello: [[500, 900, .12], [700, 1200, .16]], chirp: [[900, 1300, .08]], giggle: [[800, 1100, .07], [900, 1200, .07], [1000, 1300, .09]],
+  hum: [[440, 470, .18], [550, 540, .18], [660, 640, .25]], purr: [[95, 110, .35], [100, 90, .35]], yawn: [[600, 240, .7]],
+  whine: [[700, 480, .35], [560, 380, .4]], grumble: [[170, 120, .18], [150, 100, .25]], yelp: [[700, 1500, .1], [1400, 800, .12]] };
+let speaker = null, soundOn = true;
+function chirp(name) {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio || !soundOn || app.talking || app.listening) return;
+  speaker ||= new Audio(); if (speaker.state === "suspended") speaker.resume();
+  let at = speaker.currentTime + 0.02;
+  for (const [from, to, long] of SOUNDS[name]) {
+    const note = speaker.createOscillator(), loud = speaker.createGain();
+    note.type = from < 200 ? "sawtooth" : "sine";
+    note.frequency.setValueAtTime(from, at); note.frequency.exponentialRampToValueAtTime(to, at + long);
+    loud.gain.setValueAtTime(0.0001, at); loud.gain.exponentialRampToValueAtTime(0.12, at + 0.02); loud.gain.exponentialRampToValueAtTime(0.0001, at + long);
+    note.connect(loud).connect(speaker.destination); note.start(at); note.stop(at + long + 0.02); at += long + 0.03;
+  }
+}
+let pet = null, petAt = 0, petSavedAt = 0;
+function wakePet() {
+  let old = null; try { old = JSON.parse(store.get("pet")); } catch { /* start fresh */ }
+  const now = performance.now(), hours = old ? Math.max(0, Date.now() - old.at) / 3.6e6 : 0;
+  pet = newPet(old && { energy: keep01(old.energy + hours / 2), joy: keep01(old.joy), love: keep01(old.love - hours / 200), bored: 0.2 }, now);
+  petAt = petSavedAt = now;
+  if (hours > 1) { react(petFeels(pet, "back", now)); return true; }
+  return false;
+}
+function savePet() { if (pet) store.set("pet", JSON.stringify({ energy: pet.energy, joy: pet.joy, love: pet.love, at: Date.now() })); }
+function react(r, quiet) {
+  if (!r || app.mode !== "auto") return;
+  feel(r.mood, r.ms);
+  const now = performance.now(), asked = ["missed", "enough", "dizzy", "tickle"].includes(r.say);
+  if (r.say && !quiet && soundOn && !app.talking && now - pet.spoke > (asked ? 6000 : 45000)) { pet.spoke = now; say(replies()[r.say]); }
+  else if (r.sound) chirp(r.sound);
+}
+function petTick(now) {
+  if (!pet) return;
+  const dt = Math.min(1, (now - petAt) / 1000); petAt = now;
+  const busy = app.left || app.right || app.plan.length || app.follow || tilt.tipped || now < app.moodEnds;
+  const did = petLive(pet, dt, now, eyes.on && eyes.things.some(t => t.name === "person"));
+  if (!busy) react(did);
+  if (now - petSavedAt > 10000) { petSavedAt = now; savePet(); }
+  if (app.panel) $("pet-text").innerHTML = `Feeling <b>${mood(now)}</b> · energy <b>${Math.round(pet.energy * 100)}</b> · joy <b>${Math.round(pet.joy * 100)}</b> · love <b>${Math.round(pet.love * 100)}</b>`;
+}
+$("sound").onclick = () => { soundOn = !soundOn; $("sound").setAttribute("aria-pressed", soundOn); $("sound").textContent = soundOn ? "Sound on" : "Sound off"; if (!soundOn) window.speechSynthesis?.cancel(); };
+const touch = { x: 0, y: 0, far: 0, down: false };
+$("face").addEventListener("pointerdown", e => Object.assign(touch, { x: e.clientX, y: e.clientY, far: 0, down: true }));
+$("face").addEventListener("pointermove", e => {
+  if (!touch.down || !pet) return;
+  touch.far += Math.hypot(e.clientX - touch.x, e.clientY - touch.y); touch.x = e.clientX; touch.y = e.clientY;
+  if (touch.far > 220) { touch.far = 20; react(petFeels(pet, "stroke", performance.now())); }
+});
+$("face").addEventListener("pointerup", () => { if (touch.down && touch.far < 20 && pet) react(petFeels(pet, "poke", performance.now())); touch.down = false; });
+$("face").addEventListener("pointercancel", () => { touch.down = false; });
+let jolts = [];
+function feelShake(a, old) {
+  const now = performance.now();
+  if (!pet || Math.hypot(a.x - old.x, a.y - old.y, a.z - old.z) < 13) return;
+  jolts = [...jolts.filter(at => now - at < 1200), now];
+  if (jolts.length >= 5) { jolts = []; halt(); react(petFeels(pet, "shake", now)); }
+}
 
 // ---------- Install, and connect by itself when the cable goes in ----------
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
@@ -522,8 +647,9 @@ function mood(now) {
   if (app.mode !== "auto") return app.mode;
   if (now < app.moodEnds) return app.mood;
   if (app.listening && !app.talking) return "listening";
-  return "calm";
+  return pet ? pet.mood : "calm";
 }
+const gaze = { x: 0, y: 0 };
 function drawFace() {
   const now = performance.now();
   const scale = Math.min(devicePixelRatio || 1, 2), w = innerWidth, h = innerHeight;
@@ -531,9 +657,11 @@ function drawFace() {
   pen.setTransform(scale, 0, 0, scale, 0, 0);
   pen.fillStyle = "#05080b"; pen.fillRect(0, 0, w, h);
   const room = app.panel ? $("panel").offsetTop || h : h, top = app.panel ? 60 : 0;   // the face moves up for the panel
-  const u = Math.min(w / 100, (room - top) / 52), m = mood(now), cx = w / 2, cy = top + (room - top) * 0.44;
+  const u = Math.min(w / 100, (room - top) / 52), m = mood(now), cx = w / 2, cy = top + (room - top) * 0.44 + gaze.y * 3 * u;
+  const aim = pet && app.mode === "auto" && !eyes.things.length ? pet.gaze : [0, 0];
+  gaze.x += (aim[0] - gaze.x) * 0.12; gaze.y += (aim[1] - gaze.y) * 0.12;
   const turn = Math.sign(app.left - app.right), person = eyes.things.find(t => t.name === "person");
-  const look = (person ? (0.5 - person.x) * 16 : -turn * 5) * u + Math.sin(now / 1900) * 1.2 * u;   // its right is your left
+  const look = (person ? (0.5 - person.x) * 16 : -turn * 5) * u + Math.sin(now / 1900) * 1.2 * u + gaze.x * 7 * u;   // its right is your left
   const blink = m !== "sleepy" && now % 4100 < 130, colour = ({ listening: "#ffb347", angry: "#ff5a45", love: "#ff6fa3" })[m] || "#35d0e6";
   pen.fillStyle = pen.strokeStyle = colour; pen.lineCap = "round"; pen.lineWidth = 2.4 * u;
   for (const side of [-1, 1]) {
@@ -541,6 +669,12 @@ function drawFace() {
     let ew = 13 * u, eh = 20 * u;
     if (m === "surprised") { ew = eh = 19 * u; }
     if (m === "sad") eh = 13 * u;
+    if (m === "curious") { ew = (side === 1 ? 16 : 11) * u; eh = (side === 1 ? 23 : 16) * u; }
+    if (m === "dizzy") {                            // spinning spirals
+      pen.beginPath();
+      for (let a = 0; a < 15; a += 0.3) { const r = a * 0.62 * u, b = a + now / 160 * side; pen.lineTo(x + Math.cos(b) * r, cy + Math.sin(b) * r); }
+      pen.lineWidth = 1.8 * u; pen.stroke(); pen.lineWidth = 2.4 * u; continue;
+    }
     if (m === "sleepy" || blink) eh = 2.2 * u;
     if (m === "love") {
       const s = (9 + Math.sin(now / 220)) * u;
@@ -558,7 +692,7 @@ function drawFace() {
   const my = cy + 17 * u, mx = cx + look * 0.5;
   pen.beginPath();
   if (app.talking) { const open = (2 + 3 * Math.abs(Math.sin(now / 90))) * u; pen.ellipse(mx, my, 6 * u, open, 0, 0, 7); pen.fill(); }
-  else if (m === "surprised") { pen.ellipse(mx, my, 3 * u, 3.6 * u, 0, 0, 7); pen.fill(); }
+  else if (m === "surprised" || m === "dizzy") { pen.ellipse(mx, my, 3 * u, 3.6 * u, 0, 0, 7); pen.fill(); }
   else if (m === "sad" || m === "angry") { pen.arc(mx, my + 6 * u, 7 * u, Math.PI * 1.25, Math.PI * 1.75); pen.stroke(); }
   else { const r = m === "happy" || m === "love" ? 9 : 7; pen.arc(mx, my - r * 0.6 * u, r * u, Math.PI * 0.22, Math.PI * 0.78); pen.stroke(); }
   requestAnimationFrame(drawFace);
