@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#05080b">
 <title>Phone Robot</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
 <style>
   :root { --bg: #05080b; --glow: #35d0e6; --warm: #ff7a45; --text: #e8eef4; --dim: #8fa0b0; --panel: #121a22; }
   * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
@@ -51,6 +53,7 @@
 <div id="start">
   <form id="form">
     <h1>Phone Robot</h1>
+    <button type="button" class="main" id="install" hidden>Install this app</button>
     <label>Robot's code <input id="code" autocomplete="off" maxlength="12" value="1234"></label>
     <label>Language
       <select id="language"><option value="en-IN">English</option><option value="ta-IN">தமிழ்</option></select>
@@ -59,6 +62,7 @@
     <button class="main" value="usb">Connect by USB cable</button>
     <button value="bluetooth">Connect by Bluetooth</button>
     <button type="button" id="demo">Try without a robot</button>
+    <a href="test.html" style="color:var(--glow);text-align:center;padding:8px">Test this phone</a>
     <p id="message" role="alert"></p>
   </form>
 </div>
@@ -104,12 +108,12 @@ const MOVES = {
   dance: [[45, -45, 350], [-45, 45, 350], [45, -45, 350], [-45, 45, 350], [45, -45, 1900]],
 };
 const REPLIES = {
-  en: { stop: "Stopping.", follow: "I will follow you.", lost: "I cannot see you any more.", blind: "My eyes stopped working.",
+  en: { stop: "Stopping.", follow: "I will follow you.", lost: "I cannot see you any more.", blind: "My eyes stopped working.", tipped: "Whoa! Please stand me up.", level: "Thank you.", weak: "My phone battery is low.",
     see: names => names.length ? `I can see ${names.join(", ")}.` : "I do not recognise anything yet.", forward: "Going forward.", back: "Going back.", left: "Turning left.", right: "Turning right.", spin: "Wheee!",
     dance: "Watch me dance!", hello: "Hello! Nice to see you.", name: "I am your phone robot.", none: "Sorry, I only know simple orders so far.",
     far: mm => mm === null ? "My distance sensor is not answering." : mm >= 4000 ? "There is nothing in front of me." : `About ${Math.round(mm / 10)} centimetres.`,
     blocked: "Something is in my way.", stuck: "I think I am stuck.", nosensor: "I cannot see in front of me." },
-  ta: { stop: "நிறுத்திட்டேன்.", follow: "உங்க பின்னாடி வரேன்.", lost: "உங்களை காணோம்.", blind: "என் கண் வேலை செய்யல.",
+  ta: { stop: "நிறுத்திட்டேன்.", follow: "உங்க பின்னாடி வரேன்.", lost: "உங்களை காணோம்.", blind: "என் கண் வேலை செய்யல.", tipped: "ஐயோ! என்னை நேரா நிறுத்துங்க.", level: "நன்றி.", weak: "போன் சார்ஜ் கம்மியா இருக்கு.",
     see: names => names.length ? `எனக்கு தெரியுறது: ${names.join(", ")}.` : "இன்னும் எதுவும் தெரியல.", forward: "முன்னாடி போறேன்.", back: "பின்னாடி போறேன்.", left: "இடது பக்கம் திரும்புறேன்.", right: "வலது பக்கம் திரும்புறேன்.", spin: "சுத்துறேன்!",
     dance: "என் ஆட்டத்தை பாருங்க!", hello: "வணக்கம்!", name: "நான் உங்க போன் ரோபோ.", none: "மன்னிக்கவும், எனக்கு புரியல.",
     far: mm => mm === null ? "தூரம் தெரியல." : mm >= 4000 ? "முன்னாடி எதுவும் இல்ல." : `சுமார் ${Math.round(mm / 10)} சென்டிமீட்டர்.`,
@@ -131,6 +135,13 @@ function followStep(f, things, mm, now) {
   if ((mm !== null && mm < 600) || who.h > 0.92 || who.w > 0.7) return [0, 0];
   const steer = Math.round(off * 60);
   return [40 + steer, 40 - steer];
+}
+
+/** Angle in degrees between two gravity readings, or null if one is missing. */
+function tiltBetween(a, b) {
+  const size = v => Math.hypot(v.x, v.y, v.z);
+  if (!a || !b || size(a) < 3 || size(b) < 3) return null;
+  return Math.acos(Math.max(-1, Math.min(1, (a.x * b.x + a.y * b.y + a.z * b.z) / (size(a) * size(b))))) * 180 / Math.PI;
 }
 
 /** Control messages that open the USB chip on ESP32 boards at 115200 baud, with its reset lines let go. */
@@ -176,9 +187,10 @@ async function connectBluetooth(code) {
   } catch (e) { device.gatt.disconnect(); throw e; }
 }
 
-async function connectUsb(code) {
+const USB_BOARDS = [{ vendorId: 0x10c4 }, { vendorId: 0x1a86 }, { vendorId: 0x303a }];
+async function connectUsb(code, known) {
   if (!navigator.usb) throw new Error("This browser cannot use the USB cable. Use Chrome on Android, and open the page from an https address.");
-  const device = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x10c4 }, { vendorId: 0x1a86 }, { vendorId: 0x303a }] });
+  const device = known || await navigator.usb.requestDevice({ filters: USB_BOARDS });
   await device.open();
   try {
     if (!device.configuration) await device.selectConfiguration(1);
@@ -232,14 +244,14 @@ function begin() {
   for (const id of ["bar", "stop", "pad"]) $(id).hidden = false;
   $("eyes").hidden = !navigator.mediaDevices?.getUserMedia;
   $("mic").hidden = !(window.SpeechRecognition || window.webkitSpeechRecognition);
-  showControls(); feel("happy"); say(replies().hello);
+  showControls(); feel("happy"); say(replies().hello); feelTilt();
   document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
   keepAwake();
 }
 
 function finish(message) {
   if (!app.live) return;
-  halt(); listen(false); closeEyes();
+  halt(); listen(false); closeEyes(); tilt.rest = null; tilt.tipped = false;
   app.live = app.demo = false; app.link = null;
   for (const id of ["bar", "stop", "pad"]) $(id).hidden = true;
   $("start").hidden = false; $("message").textContent = message; $("said").textContent = "";
@@ -275,6 +287,7 @@ setInterval(() => {
     else { halt(); feel("sad"); say(step === null ? replies().lost : replies().blind); }
   }
   if (app.link?.hello && (app.state === "locked" || now - app.heard > 1000) && now - (app.helloAt || 0) > 1000) { app.helloAt = now; app.link.hello().catch(() => {}); return; }
+  if (tilt.tipped) app.left = app.right = 0;
   write(app.left || app.right ? `D ${app.left} ${app.right}` : "S");
   if (!app.demo && now - app.heard > 2000) $("status").textContent = "Robot is not answering";
   if (now > app.hideAt && !stickHeld) document.body.classList.add("face-only");
@@ -327,6 +340,50 @@ async function follow() {
   app.plan = []; app.follow = { seen: performance.now(), side: 1, nudge: -1e9 };
   say(replies().follow);
 }
+
+// ---------- Tilt: the phone feels when the robot is picked up or falls over ----------
+const tilt = { rest: null, now: null, tipped: false, since: 0, started: 0 };
+function feelTilt() { Object.assign(tilt, { rest: null, tipped: false, since: 0, started: performance.now() }); }
+window.addEventListener?.("devicemotion", e => {
+  const a = e.accelerationIncludingGravity; if (a?.x == null) return;
+  const mix = 0.2, old = tilt.now || a;                     // smooth out bumps
+  tilt.now = { x: old.x + (a.x - old.x) * mix, y: old.y + (a.y - old.y) * mix, z: old.z + (a.z - old.z) * mix };
+  if (!app.live) return;
+  const now = performance.now();
+  if (!tilt.rest) { if (now - tilt.started > 1500) tilt.rest = { ...tilt.now }; return; }   // how it sits at the start is level
+  const angle = tiltBetween(tilt.rest, tilt.now); if (angle === null) return;
+  const change = tilt.tipped ? angle < 15 : angle > 30;
+  if (!change) { tilt.since = 0; return; }
+  tilt.since ||= now;
+  if (now - tilt.since < 250) return;
+  tilt.tipped = !tilt.tipped; tilt.since = 0;
+  if (tilt.tipped) { halt(); feel("surprised", 6e5); say(replies().tipped); } else { feel("happy"); say(replies().level); }
+});
+
+// ---------- Install, and connect by itself when the cable goes in ----------
+const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+let offer = null, joining = false;
+window.addEventListener?.("beforeinstallprompt", e => { e.preventDefault(); offer = e; $("install").hidden = false; });
+window.addEventListener?.("appinstalled", () => { $("install").hidden = true; });
+$("install").onclick = async () => { await offer?.prompt(); offer = null; $("install").hidden = true; };
+navigator.serviceWorker?.register("sw.js").catch(e => console.warn("not installable", e));
+
+/** Connects without asking, but only to a board this phone was allowed to use before. */
+async function join(device) {
+  if (app.live || joining || !store.get("code")) return;
+  const board = device || (await navigator.usb?.getDevices?.() || []).find(d => USB_BOARDS.some(b => b.vendorId === d.vendorId));
+  if (!board) return;
+  joining = true; $("message").textContent = "Robot found. Connecting…";
+  try { app.language = $("language").value; await connectUsb(store.get("code"), board); $("message").textContent = ""; begin(); }
+  catch (e) { $("message").textContent = "The robot is plugged in. Tap Connect by USB cable."; console.warn(e); }
+  finally { joining = false; }
+}
+if (store.get("code")) $("code").value = store.get("code");
+if (store.get("language")) $("language").value = store.get("language");
+navigator.usb?.addEventListener?.("connect", e => setTimeout(() => join(e.device), 600));
+join();
+
+navigator.getBattery?.().then(b => b.addEventListener("levelchange", () => { if (app.live && !b.charging && Math.round(b.level * 100) === 15) { feel("sad"); say(replies().weak); } })).catch(() => {});
 
 // ---------- Voice ----------
 let ears = null, restart = 0;
@@ -390,7 +447,8 @@ $("form").onsubmit = async e => {
   e.preventDefault();
   const usb = e.submitter?.value !== "bluetooth";
   app.language = $("language").value; $("message").textContent = "Looking for the robot…";
-  try { await (usb ? connectUsb : connectBluetooth)($("code").value.trim()); $("message").textContent = ""; begin(); }
+  const code = $("code").value.trim();
+  try { await (usb ? connectUsb : connectBluetooth)(code); store.set("code", code); store.set("language", app.language); $("message").textContent = ""; begin(); }
   catch (error) {
     $("message").textContent = error.name === "NotFoundError" ? (usb ? "No board chosen. If the list was empty, the cable or adapter is not passing data." : "No robot chosen. Is it switched on and close by?") : error.message;
   }
