@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#05080b">
+<title>Phone Robot</title>
+<style>
+  :root { --bg: #05080b; --glow: #35d0e6; --warm: #ff7a45; --text: #e8eef4; --dim: #8fa0b0; --panel: #121a22; }
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); overflow: hidden; touch-action: none;
+    font: 16px/1.4 system-ui, "Noto Sans Tamil", sans-serif; user-select: none; -webkit-user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  button, input, select { font: inherit; color: inherit; border: 0; border-radius: 14px; background: #1d2833; padding: 12px 18px; min-height: 48px; }
+  button:active { filter: brightness(1.3); }
+  :focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
+  .main { background: var(--warm); color: #1a0d06; font-weight: 700; }
+  #start { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(5, 8, 11, .88); overflow: auto; touch-action: pan-y; }
+  #start form { width: min(440px, 100%); display: grid; gap: 12px; background: var(--panel); padding: 22px; border-radius: 22px; }
+  h1 { font-size: 24px; } label { display: grid; gap: 4px; color: var(--dim); font-size: 14px; }
+  input, select { width: 100%; user-select: text; -webkit-user-select: text; }
+  #message { min-height: 1.4em; color: #ffc9a8; font-size: 14px; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; display: flex; gap: 10px; align-items: center; justify-content: space-between;
+    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left)); }
+  #status { background: var(--panel); border-radius: 999px; padding: 8px 14px; font-size: 14px; }
+  #pad { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: 24px; width: 150px; height: 150px; border-radius: 50%;
+    background: #16202acc; border: 2px solid #2b3a48; }
+  #stick { position: absolute; left: 45px; top: 45px; width: 60px; height: 60px; border-radius: 50%; background: var(--glow); }
+  #stop { position: fixed; left: max(24px, env(safe-area-inset-left)); bottom: 24px; background: #d63a3a; color: #fff; font-weight: 800; padding: 18px 30px; }
+  #said { position: fixed; left: 200px; right: 200px; bottom: 26px; text-align: center; color: var(--dim); font-size: 17px; pointer-events: none; }
+  #view { position: fixed; left: max(24px, env(safe-area-inset-left)); top: 70px; width: 150px; border-radius: 12px; background: #121a22; }
+  .face-only #view, .face-only #bar, .face-only #pad, .face-only #stop { opacity: 0; pointer-events: none; }
+  #view, #bar, #pad, #stop { transition: opacity .25s; }
+  @media (max-width: 560px) { #said { left: 16px; right: 16px; bottom: 190px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="face" aria-label="Robot face"></canvas>
+
+<video id="view" hidden muted playsinline aria-label="What the robot sees"></video>
+<div id="bar" hidden>
+  <span id="status" role="status">Connected</span>
+  <span><button id="eyes" aria-pressed="false">Eyes</button> <button id="follow" hidden>Follow me</button> <button id="mic" aria-pressed="false">Listen</button> <button id="leave">Disconnect</button></span>
+</div>
+<button id="stop" hidden>STOP</button>
+<div id="pad" hidden aria-label="Drive"><div id="stick"></div></div>
+<div id="said" aria-live="polite"></div>
+
+<div id="start">
+  <form id="form">
+    <h1>Phone Robot</h1>
+    <label>Robot's code <input id="code" autocomplete="off" maxlength="12" value="1234"></label>
+    <label>Language
+      <select id="language"><option value="en-IN">English</option><option value="ta-IN">தமிழ்</option></select>
+    </label>
+    <p style="color:#ffc9a8;font-size:14px">Floor only: it cannot see stairs or table edges.</p>
+    <button class="main" value="usb">Connect by USB cable</button>
+    <button value="bluetooth">Connect by Bluetooth</button>
+    <button type="button" id="demo">Try without a robot</button>
+    <p id="message" role="alert"></p>
+  </form>
+</div>
+
+<script>
+"use strict";
+// ---------- Pure helpers, also used by the tests ----------
+const STATES = ["ok", "locked", "blocked", "stuck", "nosensor"];
+
+/** Joystick (-1 to 1 each way) to left and right wheel percent. */
+function mix(x, y) {
+  if (Math.hypot(x, y) < 0.15) return [0, 0];
+  const forward = -y * 100, turn = x * 60;
+  const clamp = v => Math.round(Math.max(-100, Math.min(100, v)));
+  return [clamp(forward + turn), clamp(forward - turn)];
+}
+
+function readReport(text) {
+  const [mm, state] = text.split(",").map(Number);
+  return { mm: mm >= 0 ? mm : null, state: STATES[state] || "ok" };
+}
+
+const WORDS = {
+  en: { stop: /\b(stop|halt|freeze|wait)\b/, follow: /\bfollow me\b/, see: /\bwhat (do|can) you see\b/, back: /\b(go back|back ?up|backwards?|reverse|move back)\b/, left: /\bleft\b/, right: /\bright\b/,
+    spin: /\b(spin|turn around)\b/, dance: /\bdance\b/, forward: /\b(forwards?|go ahead|go straight|move on|come here)\b/,
+    far: /\bhow far\b/, name: /\b(your name|who are you)\b/, hello: /\b(hello|hi|hey|good (morning|afternoon|evening))\b/ },
+  ta: { stop: /(நில்|நிறுத்து|வேண்டாம்)/, follow: /(பின்தொடர்|கூட வா|கூடவே வா|ஃபாலோ|பாலோ)/, see: /(என்ன தெரியுது|என்ன பாக்குற|என்ன பார்க்கிற)/, back: /(பின்னாடி|பின்னால்|பின்னே|பின்)/, left: /இடது/, right: /வலது/,
+    spin: /(சுத்து|சுற்று|சுழல்)/, dance: /(ஆடு|டான்ஸ்|நடனம்)/, forward: /(முன்னாடி|முன்னால்|முன்னே|முன்|வா|நேரா)/,
+    far: /(எவ்வளவு தூரம்|எவ்ளோ தூரம்)/, name: /(உன் பேர்|உன் பெயர்|யார் நீ|நீ யார்)/, hello: /(வணக்கம்|ஹலோ|ஹாய்)/ },
+};
+const NEGATIVE = /\b(don'?t|do not|never)\b/;
+/** Finds an order in what was said. "Stop" always wins. */
+function understand(text, language) {
+  const words = text.toLowerCase(), list = WORDS[language.slice(0, 2)] || WORDS.en;
+  if (NEGATIVE.test(words)) return "stop";
+  for (const name of Object.keys(list)) if (list[name].test(words)) return name;
+  return WORDS.en.stop.test(words) ? "stop" : null;
+}
+
+/** Timed moves for spoken orders: [left %, right %, milliseconds]. */
+const MOVES = {
+  forward: [[45, 45, 1500]], back: [[-35, -35, 900]], left: [[-45, 45, 500]], right: [[45, -45, 500]], spin: [[45, -45, 1900]],
+  dance: [[45, -45, 350], [-45, 45, 350], [45, -45, 350], [-45, 45, 350], [45, -45, 1900]],
+};
+const REPLIES = {
+  en: { stop: "Stopping.", follow: "I will follow you.", lost: "I cannot see you any more.", blind: "My eyes stopped working.",
+    see: names => names.length ? `I can see ${names.join(", ")}.` : "I do not recognise anything yet.", forward: "Going forward.", back: "Going back.", left: "Turning left.", right: "Turning right.", spin: "Wheee!",
+    dance: "Watch me dance!", hello: "Hello! Nice to see you.", name: "I am your phone robot.", none: "Sorry, I only know simple orders so far.",
+    far: mm => mm === null ? "My distance sensor is not answering." : mm >= 4000 ? "There is nothing in front of me." : `About ${Math.round(mm / 10)} centimetres.`,
+    blocked: "Something is in my way.", stuck: "I think I am stuck.", nosensor: "I cannot see in front of me." },
+  ta: { stop: "நிறுத்திட்டேன்.", follow: "உங்க பின்னாடி வரேன்.", lost: "உங்களை காணோம்.", blind: "என் கண் வேலை செய்யல.",
+    see: names => names.length ? `எனக்கு தெரியுறது: ${names.join(", ")}.` : "இன்னும் எதுவும் தெரியல.", forward: "முன்னாடி போறேன்.", back: "பின்னாடி போறேன்.", left: "இடது பக்கம் திரும்புறேன்.", right: "வலது பக்கம் திரும்புறேன்.", spin: "சுத்துறேன்!",
+    dance: "என் ஆட்டத்தை பாருங்க!", hello: "வணக்கம்!", name: "நான் உங்க போன் ரோபோ.", none: "மன்னிக்கவும், எனக்கு புரியல.",
+    far: mm => mm === null ? "தூரம் தெரியல." : mm >= 4000 ? "முன்னாடி எதுவும் இல்ல." : `சுமார் ${Math.round(mm / 10)} சென்டிமீட்டர்.`,
+    blocked: "முன்னாடி ஏதோ இருக்கு.", stuck: "நான் மாட்டிக்கிட்டேன்.", nosensor: "முன்னாடி பார்க்க முடியல." },
+};
+
+/** One step of following a person. Pictures lag a little, so it turns in short nudges. */
+function followStep(f, things, mm, now) {
+  const nudge = side => { if (now - f.nudge > 700) f.nudge = now; return now - f.nudge < 220 ? [35 * side, -35 * side] : [0, 0]; };
+  const people = things.filter(t => t.name === "person");
+  if (!people.length) {
+    if (now - f.seen > 15000) return null;                 // lost them
+    return now - f.seen < 700 ? [0, 0] : nudge(f.side);    // look on the side they were last on
+  }
+  const who = people.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a)), off = who.x - 0.5;
+  f.seen = now;
+  if (Math.abs(off) > 0.03) f.side = off > 0 ? 1 : -1;     // right of the picture is the robot's right
+  if (Math.abs(off) > 0.2) return nudge(f.side);
+  if ((mm !== null && mm < 600) || who.h > 0.92 || who.w > 0.7) return [0, 0];
+  const steer = Math.round(off * 60);
+  return [40 + steer, 40 - steer];
+}
+
+/** Control messages that open the USB chip on ESP32 boards at 115200 baud, with its reset lines let go. */
+function usbSetup(kind, port) {
+  const out = (requestType, recipient, request, value, index, data) => [{ requestType, recipient, request, value, index }, data];
+  const speed = new Uint8Array([0x00, 0xc2, 0x01, 0x00]);  // 115200
+  if (kind === "cp210x") return [out("vendor", "interface", 0x00, 1, port), out("vendor", "interface", 0x03, 0x0800, port),
+    out("vendor", "interface", 0x1e, 0, port, speed), out("vendor", "interface", 0x07, 0x0300, port)];
+  if (kind === "ch340") return [out("vendor", "device", 0xa1, 0, 0), out("vendor", "device", 0x9a, 0x2518, 0x00c3),
+    out("vendor", "device", 0x9a, 0x1312, 0xcc83), out("vendor", "device", 0x9a, 0x0f2c, 0x0008), out("vendor", "device", 0xa4, 0xffff, 0)];
+  return [out("class", "interface", 0x20, 0, port, new Uint8Array([...speed, 0, 0, 8])), out("class", "interface", 0x22, 0, port)];
+}
+
+// ---------- The app ----------
+const $ = id => document.getElementById(id);
+const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e", ORDERS = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", REPORT = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const app = { live: false, demo: false, link: null, follow: null, busy: false, left: 0, right: 0, plan: [], planEnds: 0,
+  mm: null, state: "ok", heard: 0, mood: "calm", moodEnds: 0, talking: false, listening: false, hideAt: 0, language: "en-IN" };
+const replies = () => REPLIES[app.language.slice(0, 2)];
+const feel = (mood, ms = 2500) => { app.mood = mood; app.moodEnds = performance.now() + ms; };
+
+async function write(text) {
+  if (app.demo) { app.lastSent = text; return; }
+  if (!app.link || app.busy) return;              // one message at a time
+  app.busy = true;
+  try { await app.link.send(text); }
+  catch (e) { console.warn("send failed", e); }
+  finally { app.busy = false; }
+}
+
+async function connectBluetooth(code) {
+  if (!navigator.bluetooth) throw new Error("This browser has no Bluetooth. Use Chrome on Android, and open the page from an https address.");
+  const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+  device.addEventListener("gattserverdisconnected", () => finish("The robot disconnected."));
+  try {
+    const service = await (await device.gatt.connect()).getPrimaryService(SERVICE);
+    const report = await service.getCharacteristic(REPORT);
+    report.addEventListener("characteristicvaluechanged", e => gotReport(new TextDecoder().decode(e.target.value)));
+    await report.startNotifications();
+    const orders = await service.getCharacteristic(ORDERS);
+    await orders.writeValueWithResponse(new TextEncoder().encode("K " + code));
+    app.link = { send: t => orders.writeValueWithoutResponse(new TextEncoder().encode(t)), close: () => device.gatt.disconnect() };
+  } catch (e) { device.gatt.disconnect(); throw e; }
+}
+
+async function connectUsb(code) {
+  if (!navigator.usb) throw new Error("This browser cannot use the USB cable. Use Chrome on Android, and open the page from an https address.");
+  const device = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x10c4 }, { vendorId: 0x1a86 }, { vendorId: 0x303a }] });
+  await device.open();
+  try {
+    if (!device.configuration) await device.selectConfiguration(1);
+    const ports = device.configuration.interfaces, control = ports.find(p => p.alternate.interfaceClass === 2);
+    const bulk = (p, way) => p.alternate.endpoints.find(e => e.type === "bulk" && e.direction === way);
+    const data = ports.find(p => bulk(p, "in") && bulk(p, "out"));
+    if (!data) throw new Error("This USB device is not a board I know.");
+    const kind = control ? "cdc" : device.vendorId === 0x10c4 ? "cp210x" : "ch340";
+    if (control && control !== data) await device.claimInterface(control.interfaceNumber);
+    await device.claimInterface(data.interfaceNumber);
+    for (const [setup, bytes] of usbSetup(kind, (control || data).interfaceNumber)) {
+      const r = bytes ? await device.controlTransferOut(setup, bytes) : await device.controlTransferOut(setup);
+      if (r.status !== "ok") throw new Error("The board's USB chip did not answer. Unplug the cable and try again.");
+    }
+    const send = t => device.transferOut(bulk(data, "out").endpointNumber, new TextEncoder().encode(t + "\n"));
+    let open = true;
+    const link = app.link = { send, close: () => { open = false; device.close().catch(() => {}); } };
+    // The board may have just restarted, so repeat the code until the robot answers.
+    link.hello = () => send("K " + code);
+    await link.hello();
+    (async () => {
+      const decoder = new TextDecoder(); let rest = "";
+      try {
+        while (open) {
+          const { data: bytes } = await device.transferIn(bulk(data, "in").endpointNumber, 64);
+          rest = (rest + decoder.decode(bytes, { stream: true })).slice(-400);
+          const lines = rest.split("\n"); rest = lines.pop();
+          for (const line of lines) if (/^@-?\d+,\d\s*$/.test(line)) gotReport(line.slice(1));
+        }
+      } catch { if (open) { open = false; finish("The cable came loose, or the robot restarted."); } }
+    })();
+  } catch (e) { app.link = null; device.close().catch(() => {}); throw e; }
+}
+
+function gotReport(text) {
+  const { mm, state } = readReport(text), was = app.state;
+  Object.assign(app, { mm, state, heard: performance.now() });
+  if (app.follow && state === "blocked") { /* the person is close: just wait */ }
+  else if (state !== was && ["blocked", "stuck", "nosensor"].includes(state)) {
+    if (!stickHeld) halt();
+    feel(state === "blocked" ? "surprised" : "sad");
+    say(replies()[state]);
+  }
+  const words = { ok: "Ready", locked: "Wrong code", blocked: "Something in the way", stuck: "Stuck, resting", nosensor: "Distance sensor silent" };
+  $("status").textContent = `${words[state]} · ${mm === null ? "no distance" : mm >= 4000 ? "clear" : Math.round(mm / 10) + " cm"}`;
+}
+
+function begin() {
+  app.live = true; app.state = "ok"; app.heard = performance.now();
+  $("start").hidden = true;
+  for (const id of ["bar", "stop", "pad"]) $(id).hidden = false;
+  $("eyes").hidden = !navigator.mediaDevices?.getUserMedia;
+  $("mic").hidden = !(window.SpeechRecognition || window.webkitSpeechRecognition);
+  showControls(); feel("happy"); say(replies().hello);
+  document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
+  keepAwake();
+}
+
+function finish(message) {
+  if (!app.live) return;
+  halt(); listen(false); closeEyes();
+  app.live = app.demo = false; app.link = null;
+  for (const id of ["bar", "stop", "pad"]) $(id).hidden = true;
+  $("start").hidden = false; $("message").textContent = message; $("said").textContent = "";
+  document.body.classList.remove("face-only");
+}
+
+let wake = null;
+async function keepAwake() { try { wake = await navigator.wakeLock?.request("screen"); } catch { /* not allowed: fine */ } }
+
+function halt() { app.left = app.right = 0; app.plan = []; app.follow = null; write("S"); }
+function order(name) {
+  if (name === "stop") halt();
+  else if (name === "follow") return follow();
+  else if (name === "see") return say(replies().see([...new Set(eyes.things.map(t => t.name))]));
+  else if (MOVES[name]) { app.follow = null; app.plan = MOVES[name].map(m => [...m]); app.planEnds = 0; }
+  if (name === "dance" || name === "spin" || name === "hello") feel("happy", 4000);
+  const reply = replies()[name || "none"];
+  say(typeof reply === "function" ? reply(app.mm) : reply);
+}
+
+// Sends the wanted speed ten times a second. If this stops, the robot stops itself.
+setInterval(() => {
+  if (!app.live) return;
+  const now = performance.now();
+  if (app.plan.length && !stickHeld) {
+    if (!app.planEnds) app.planEnds = now + app.plan[0][2];
+    if (now >= app.planEnds) { app.plan.shift(); app.planEnds = app.plan.length ? now + app.plan[0][2] : 0; }
+    [app.left, app.right] = app.plan.length ? app.plan[0] : [0, 0];
+  }
+  if (app.follow && !stickHeld) {
+    const step = now - eyes.at > 1500 ? undefined : followStep(app.follow, eyes.things, app.mm, now);
+    if (step) [app.left, app.right] = step;
+    else { halt(); feel("sad"); say(step === null ? replies().lost : replies().blind); }
+  }
+  if (app.link?.hello && (app.state === "locked" || now - app.heard > 1000) && now - (app.helloAt || 0) > 1000) { app.helloAt = now; app.link.hello().catch(() => {}); return; }
+  write(app.left || app.right ? `D ${app.left} ${app.right}` : "S");
+  if (!app.demo && now - app.heard > 2000) $("status").textContent = "Robot is not answering";
+  if (now > app.hideAt && !stickHeld) document.body.classList.add("face-only");
+}, 100);
+
+// ---------- Eyes: the phone's front camera. Pictures never leave the phone ----------
+const VISION = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite";
+const eyes = { on: false, things: [], at: -1e9, detector: null, stream: null };
+async function openEyes() {
+  if (eyes.on) return true;
+  $("said").textContent = "Opening my eyes…";
+  try {
+    eyes.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    const view = $("view"); view.srcObject = eyes.stream; await view.play();
+    if (!eyes.detector) {
+      const { FilesetResolver, ObjectDetector } = await import(VISION + "/vision_bundle.mjs");
+      const files = await FilesetResolver.forVisionTasks(VISION + "/wasm");
+      eyes.detector = await ObjectDetector.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL }, runningMode: "VIDEO", scoreThreshold: 0.45, maxResults: 8 });
+    }
+  } catch (e) {
+    console.error(e); closeEyes();
+    $("said").textContent = e.name === "NotAllowedError" ? "Allow the camera so I can see." : "My eyes did not open. The first time, they need the internet.";
+    return false;
+  }
+  eyes.on = true; $("view").hidden = false; $("follow").hidden = false; $("eyes").setAttribute("aria-pressed", true); $("eyes").textContent = "Close eyes";
+  $("said").textContent = "I can see now."; look();
+  return true;
+}
+function closeEyes() {
+  eyes.on = false; eyes.things = []; app.follow = null;
+  eyes.stream?.getTracks().forEach(t => t.stop()); eyes.stream = null;
+  $("view").hidden = $("follow").hidden = true; $("eyes").setAttribute("aria-pressed", false); $("eyes").textContent = "Eyes";
+}
+function look() {
+  if (!eyes.on) return;
+  const view = $("view"), now = performance.now();
+  if (view.videoWidth && !document.hidden) {
+    try {
+      eyes.things = eyes.detector.detectForVideo(view, now).detections.map(d => ({ name: d.categories[0].categoryName,
+        x: (d.boundingBox.originX + d.boundingBox.width / 2) / view.videoWidth, y: (d.boundingBox.originY + d.boundingBox.height / 2) / view.videoHeight,
+        w: d.boundingBox.width / view.videoWidth, h: d.boundingBox.height / view.videoHeight }));
+      eyes.at = now;
+    } catch (e) { console.warn("could not look", e); }
+  }
+  setTimeout(look, 90);
+}
+async function follow() {
+  if (!await openEyes()) return;
+  app.plan = []; app.follow = { seen: performance.now(), side: 1, nudge: -1e9 };
+  say(replies().follow);
+}
+
+// ---------- Voice ----------
+let ears = null, restart = 0;
+function say(text) {
+  $("said").textContent = text;
+  if (!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const speech = new SpeechSynthesisUtterance(text);
+  speech.lang = app.language;
+  app.talking = true; ears?.abort();              // do not listen to itself
+  const quiet = () => { app.talking = false; hear(); };
+  speech.onend = speech.onerror = quiet;
+  speechSynthesis.speak(speech);
+}
+function listen(on) {
+  app.listening = on;
+  $("mic").setAttribute("aria-pressed", on); $("mic").textContent = on ? "Listening" : "Listen";
+  clearTimeout(restart);
+  if (on) hear(); else ears?.abort();
+}
+function hear() {
+  clearTimeout(restart);
+  if (!app.listening || app.talking || !app.live) return;
+  const Ears = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Ears) return;
+  ears?.abort();
+  const mine = ears = new Ears();
+  mine.lang = app.language; mine.interimResults = false;
+  mine.onresult = e => { const text = e.results[0][0].transcript; order(understand(text, app.language)); $("said").textContent = `“${text}”`; };
+  mine.onerror = e => { if (e.error === "not-allowed") { listen(false); $("said").textContent = "Allow the microphone to use voice."; } };
+  mine.onend = () => { if (ears === mine) restart = setTimeout(hear, 300); };
+  try { mine.start(); } catch { restart = setTimeout(hear, 600); }
+}
+
+// ---------- Touch ----------
+let stickHeld = false;
+const pad = $("pad"), stick = $("stick");
+function moveStick(e) {
+  const box = pad.getBoundingClientRect(), r = box.width / 2;
+  let x = (e.clientX - box.left - r) / (r * 0.8), y = (e.clientY - box.top - r) / (r * 0.8);
+  const size = Math.hypot(x, y); if (size > 1) { x /= size; y /= size; }
+  stick.style.transform = `translate(${x * 45}px, ${y * 45}px)`;
+  app.plan = []; [app.left, app.right] = mix(x, y);
+}
+pad.addEventListener("pointerdown", e => { stickHeld = true; pad.setPointerCapture(e.pointerId); moveStick(e); showControls(); });
+pad.addEventListener("pointermove", e => { if (stickHeld) moveStick(e); });
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) pad.addEventListener(type, () => {
+  if (!stickHeld) return;
+  stickHeld = false; stick.style.transform = ""; halt(); showControls();
+});
+function showControls() { app.hideAt = performance.now() + 6000; document.body.classList.remove("face-only"); }
+document.addEventListener("pointerdown", () => { if (app.live) showControls(); }, true);
+$("stop").onclick = () => { halt(); feel("calm", 0); };
+$("mic").onclick = () => listen(!app.listening);
+$("eyes").onclick = () => { if (eyes.on) { if (app.follow) halt(); closeEyes(); } else openEyes(); };
+$("follow").onclick = follow;
+$("leave").onclick = () => { const link = app.link; finish("Disconnected."); link?.close(); };
+document.addEventListener("visibilitychange", () => { if (document.hidden) { if (app.live) halt(); } else if (app.live) keepAwake(); });
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const usb = e.submitter?.value !== "bluetooth";
+  app.language = $("language").value; $("message").textContent = "Looking for the robot…";
+  try { await (usb ? connectUsb : connectBluetooth)($("code").value.trim()); $("message").textContent = ""; begin(); }
+  catch (error) {
+    $("message").textContent = error.name === "NotFoundError" ? (usb ? "No board chosen. If the list was empty, the cable or adapter is not passing data." : "No robot chosen. Is it switched on and close by?") : error.message;
+  }
+};
+$("demo").onclick = () => { app.language = $("language").value; app.demo = true; app.mm = 1200; begin(); $("status").textContent = "Demo, no robot"; };
+
+// ---------- Face ----------
+const canvas = $("face"), pen = canvas.getContext("2d");
+function mood(now) {
+  if (!app.live) return "sleepy";
+  if (now < app.moodEnds) return app.mood;
+  if (app.listening && !app.talking) return "listening";
+  return "calm";
+}
+function drawFace() {
+  const now = performance.now();
+  const scale = Math.min(devicePixelRatio || 1, 2), w = innerWidth, h = innerHeight;
+  if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) { canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale); }
+  pen.setTransform(scale, 0, 0, scale, 0, 0);
+  pen.fillStyle = "#05080b"; pen.fillRect(0, 0, w, h);
+  const u = Math.min(w / 100, h / 52), m = mood(now), cx = w / 2, cy = h * 0.44;
+  const turn = Math.sign(app.left - app.right), person = eyes.things.find(t => t.name === "person");
+  const look = (person ? (0.5 - person.x) * 16 : -turn * 5) * u + Math.sin(now / 1900) * 1.2 * u;   // its right is your left
+  const blink = m !== "sleepy" && now % 4100 < 130, colour = m === "listening" ? "#ffb347" : "#35d0e6";
+  pen.fillStyle = pen.strokeStyle = colour; pen.lineCap = "round"; pen.lineWidth = 2.4 * u;
+  for (const side of [-1, 1]) {
+    const x = cx + side * 19 * u + look;
+    let ew = 13 * u, eh = 20 * u;
+    if (m === "surprised") { ew = eh = 19 * u; }
+    if (m === "sad") eh = 13 * u;
+    if (m === "sleepy" || blink) eh = 2.2 * u;
+    if (m === "happy" && !blink) { pen.beginPath(); pen.arc(x, cy + 4 * u, 8 * u, Math.PI * 1.08, Math.PI * 1.92); pen.lineWidth = 4 * u; pen.stroke(); pen.lineWidth = 2.4 * u; continue; }
+    pen.beginPath(); pen.roundRect(x - ew / 2, cy - eh / 2, ew, eh, Math.min(ew, eh) / 2.2); pen.fill();
+  }
+  const my = cy + 17 * u, mx = cx + look * 0.5;
+  pen.beginPath();
+  if (app.talking) { const open = (2 + 3 * Math.abs(Math.sin(now / 90))) * u; pen.ellipse(mx, my, 6 * u, open, 0, 0, 7); pen.fill(); }
+  else if (m === "surprised") { pen.ellipse(mx, my, 3 * u, 3.6 * u, 0, 0, 7); pen.fill(); }
+  else if (m === "sad") { pen.arc(mx, my + 6 * u, 7 * u, Math.PI * 1.25, Math.PI * 1.75); pen.stroke(); }
+  else { const r = m === "happy" ? 9 : 7; pen.arc(mx, my - r * 0.6 * u, r * u, Math.PI * 0.22, Math.PI * 0.78); pen.stroke(); }
+  requestAnimationFrame(drawFace);
+}
+requestAnimationFrame(drawFace);
+</script>
+</body>
+</html>
